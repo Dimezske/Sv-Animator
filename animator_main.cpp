@@ -23,6 +23,7 @@ int main()
     InitWindow(1500, 900, "SproutVale  //  Sprite Animator");
     SetWindowState(FLAG_WINDOW_RESIZABLE);
     SetTargetFPS(60);
+    SetExitKey(0);
 
     AppState a;
 
@@ -47,9 +48,16 @@ int main()
     }
 
     UI::LoadSheet(a);
+    UI::ResetDirtyState(a, a.saveModalBuf);
 
-    while (!WindowShouldClose())
+    while (!a.quitRequested)
     {
+        if (WindowShouldClose())
+        {
+            if (a.dirty) a.exitConfirmOpen = true;
+            else break;
+        }
+
         float   dt    = GetFrameTime();
         float   scrW  = (float)GetScreenWidth();
         float   scrH  = (float)GetScreenHeight();
@@ -98,14 +106,19 @@ int main()
             DrawRectangle((int)(scrW - PANEL_R_W), (int)TOP_H, PANEL_R_W, (int)contentH, PANEL);
         }
 
+        UI::UpdateSafety(a, dt);
         UI::DrawStatusBar   (a, scrW, TOP_H + contentH + TIMELINE_H);
         UI::DrawDragOverlay (a, mouse);
         UI::DrawSaveModal   (a, mouse);
+        UI::DrawConfirmModal(a, mouse);
 
         EndDrawing();
     }
 
-    if (a.sheetLoaded) UnloadTexture(a.sheetTex);
+    for (auto& s : a.sheets)
+        if (s.loaded) UnloadTexture(s.tex);
+    for (auto& s : a.playerSheets)
+        if (s.loaded) UnloadTexture(s.tex);
     CloseWindow();
     return 0;
 }

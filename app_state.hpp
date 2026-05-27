@@ -178,8 +178,8 @@ struct AppState
     int  activeSheet          = 0;
     bool sheetLoaded          = false;
     Texture2D sheetTex        = { 0 };
-    char sheetPathBuf[256]    = "tools/animator/assets/";
-    char newSheetPathBuf[256] = "tools/animator/assets/";
+    char sheetPathBuf[256]    = "assets/trm17.png";
+    char newSheetPathBuf[256] = "assets/trm17.png";
     bool sheetPathActive      = false;
 
     // ── Player sheets ────────────────────────────────────────────────────────
@@ -187,8 +187,8 @@ struct AppState
     int  activePlayerSheet          = 0;
     bool playerSheetLoaded          = false;
     Texture2D playerSheetTex        = { 0 };
-    char playerSheetPathBuf[256]    = "tools/animator/assets/";
-    char newPlayerSheetPathBuf[256] = "tools/animator/assets/";
+    char playerSheetPathBuf[256]    = "assets/xplayer.png";
+    char newPlayerSheetPathBuf[256] = "assets/xplayer.png";
     bool playerSheetPathActive      = false;
     int  playerFrameW = 64, playerFrameH = 64;
 
@@ -250,11 +250,23 @@ struct AppState
     bool soundPathActive   = false;
 
     // ── File I/O ─────────────────────────────────────────────────────────────
-    char loadPath[256]     = "tools/animator/assets/sprite.svam";
+    char loadPath[256]     = "assets/sprite.svam";
     bool loadPathActive    = false;
     bool saveModalOpen     = false;
-    char saveModalBuf[256] = "tools/animator/assets/sprite.svam";
+    char saveModalBuf[256] = "assets/sprite.svam";
     bool saveModalActive   = true;
+
+    bool        dirty             = false;
+    bool        safetyInitialized = false;
+    bool        loadConfirmOpen   = false;
+    bool        exitConfirmOpen   = false;
+    bool        quitRequested     = false;
+    bool        autosaveEnabled   = true;
+    float       autosaveTimer     = 0.0f;
+    float       autosaveInterval  = 30.0f;
+    std::string lastSavedPath;
+    std::string lastCleanSignature;
+    std::string lastObservedSignature;
 
     // ── UI ───────────────────────────────────────────────────────────────────
     Tabs tabs;

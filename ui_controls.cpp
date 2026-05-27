@@ -330,6 +330,77 @@ void DrawPlayerRig(const AppState& a, float cx, float cy, float zoom, int dir)
     }
 }
 
+std::string ProjectSignature(const AppState& a)
+{
+    nlohmann::json root;
+    root["svam"] = SvamToJson(a.doc);
+    root["player"] = PlayerRigToJson(a);
+    return root.dump();
+}
+
+std::string AutosavePath(const AppState& a)
+{
+    std::string base = !a.lastSavedPath.empty() ? a.lastSavedPath : std::string(a.saveModalBuf);
+    size_t dot = base.rfind('.');
+    if (dot == std::string::npos) return base + ".autosave.svam";
+    return base.substr(0, dot) + ".autosave" + base.substr(dot);
+}
+
+void CopyPathToBuffers(AppState& a, const std::string& path)
+{
+    snprintf(a.saveModalBuf, sizeof(a.saveModalBuf), "%s", path.c_str());
+    snprintf(a.loadPath, sizeof(a.loadPath), "%s", path.c_str());
+}
+
+void MarkClean(AppState& a, const std::string& path)
+{
+    a.lastSavedPath = path;
+    a.lastCleanSignature = ProjectSignature(a);
+    a.lastObservedSignature = a.lastCleanSignature;
+    a.dirty = false;
+    a.autosaveTimer = 0.0f;
+    a.safetyInitialized = true;
+    CopyPathToBuffers(a, path);
+}
+
+bool SaveProject(AppState& a, const std::string& path, bool markClean, const char* verb)
+{
+    bool sv = SaveSvam(path, a.doc);
+    bool sp = sv && SavePlayerRig(path, a);
+
+    if (sv && sp && markClean) MarkClean(a, path);
+
+    if (sv)
+        a.SetStatus(std::string(verb) + (sp ? " (with rig): " : " (rig failed): ") + path);
+    else
+        a.SetStatus(std::string(verb) + " FAILED.");
+
+    return sv && sp;
+}
+
+bool LoadProject(AppState& a)
+{
+    std::string path = a.loadPath;
+    if (LoadSvam(path, a.doc))
+    {
+        snprintf(a.newSheetPathBuf, sizeof(a.newSheetPathBuf), "%s", a.doc.sheetPath.c_str());
+        if (!a.doc.sheetPath.empty()) AddSheet(a, a.doc.sheetPath.c_str());
+        LoadPlayerRig(path, a);
+        a.selectedClip = std::clamp(a.selectedClip, 0, std::max(0, (int)a.doc.clips.size() - 1));
+        a.selectedFrameInClip = -1;
+        a.previewFrame = 0;
+        a.playerPreviewFrame = 0;
+        a.previewTimer = 0.0f;
+        a.playerPreviewTimer = 0.0f;
+        MarkClean(a, path);
+        a.SetStatus("Loaded: " + path);
+        return true;
+    }
+
+    a.SetStatus("Load FAILED: " + path);
+    return false;
+}
+
 } // namespace
 
 // =============================================================================
@@ -371,14 +442,8 @@ void DrawTopBar(AppState& a, Vector2 mouse, float scrW)
     if (saveBtn.pressed)  { a.saveModalOpen = true; a.saveModalActive = true; }
     if (loadBtn.pressed)
     {
-        if (LoadSvam(a.loadPath, a.doc))
-        {
-            strncpy(a.newSheetPathBuf, a.doc.sheetPath.c_str(), 255);
-            AddSheet(a, a.doc.sheetPath.c_str());
-            LoadPlayerRig(a.loadPath, a);
-            a.SetStatus("Loaded: " + std::string(a.loadPath));
-        }
-        else a.SetStatus("Load FAILED: " + std::string(a.loadPath));
+        if (a.dirty) a.loadConfirmOpen = true;
+        else LoadProject(a);
     }
     if (guideBtn.pressed || IsKeyPressed(KEY_G)) a.showGuides = !a.showGuides;
     if (gridBtn.pressed  || IsKeyPressed(KEY_R)) a.showGrid   = !a.showGrid;
@@ -413,13 +478,96 @@ void DrawSaveModal(AppState& a, Vector2 mouse)
 
     if (ok.pressed)
     {
-        bool sv = SaveSvam(a.saveModalBuf, a.doc);
-        bool sp = SavePlayerRig(a.saveModalBuf, a);
-        a.SetStatus(sv ? (sp ? "Saved (with rig): " : "Saved (rig failed): ") + std::string(a.saveModalBuf)
-                       : "Save FAILED.");
-        a.saveModalOpen = false;
+        if (SaveProject(a, a.saveModalBuf, true, "Saved"))
+            a.saveModalOpen = false;
     }
     if (can.pressed || IsKeyPressed(KEY_ESCAPE)) a.saveModalOpen = false;
+}
+
+void ResetDirtyState(AppState& a, const char* savedPath)
+{
+    MarkClean(a, savedPath ? std::string(savedPath) : std::string(a.saveModalBuf));
+}
+
+void UpdateSafety(AppState& a, float dt)
+{
+    std::string sig = ProjectSignature(a);
+    if (!a.safetyInitialized)
+    {
+        a.lastCleanSignature = sig;
+        a.lastObservedSignature = sig;
+        a.lastSavedPath = a.saveModalBuf;
+        a.safetyInitialized = true;
+        return;
+    }
+
+    if (sig != a.lastObservedSignature)
+    {
+        a.lastObservedSignature = sig;
+        a.dirty = (sig != a.lastCleanSignature);
+        if (a.dirty) a.autosaveTimer = 0.0f;
+    }
+
+    if (!a.autosaveEnabled || !a.dirty) return;
+
+    a.autosaveTimer += dt;
+    if (a.autosaveTimer >= a.autosaveInterval)
+    {
+        a.autosaveTimer = 0.0f;
+        SaveProject(a, AutosavePath(a), false, "Autosaved");
+    }
+}
+
+void DrawConfirmModal(AppState& a, Vector2 mouse)
+{
+    if (!a.loadConfirmOpen && !a.exitConfirmOpen) return;
+
+    bool isExit = a.exitConfirmOpen;
+    DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), ColorAlpha(BLACK, 0.58f));
+
+    float mw = 470, mh = 150;
+    float mx = GetScreenWidth()  * 0.5f - mw * 0.5f;
+    float my = GetScreenHeight() * 0.5f - mh * 0.5f;
+    DrawRectangle((int)mx, (int)my, (int)mw, (int)mh, PANEL);
+    DrawRectangleLinesEx({ mx, my, mw, mh }, 1, RED_DIM);
+
+    DrawText(isExit ? "UNSAVED CHANGES" : "LOAD WITHOUT SAVING?",
+             (int)(mx + 14), (int)(my + 12), 13, RED_DIM);
+    DrawText(isExit ? "Save before closing, discard changes, or cancel."
+                    : "Save current work before loading another file?",
+             (int)(mx + 14), (int)(my + 40), 11, TEXT);
+
+    float bw = 118, bh = 28, by = my + mh - bh - 14;
+    Button save = { { mx + 14, by, bw, bh }, "SAVE" };
+    Button discard = { { mx + 14 + bw + 8, by, bw, bh }, "DISCARD" };
+    Button cancel = { { mx + mw - bw - 14, by, bw, bh }, "CANCEL" };
+    save.Update(mouse);    save.Draw(ACCENT);
+    discard.Update(mouse); discard.Draw(RED_DIM);
+    cancel.Update(mouse);  cancel.Draw();
+
+    if (save.pressed)
+    {
+        bool saved = SaveProject(a, a.saveModalBuf, true, "Saved");
+        if (saved)
+        {
+            if (isExit) a.quitRequested = true;
+            else LoadProject(a);
+            a.exitConfirmOpen = false;
+            a.loadConfirmOpen = false;
+        }
+    }
+    if (discard.pressed)
+    {
+        if (isExit) a.quitRequested = true;
+        else LoadProject(a);
+        a.exitConfirmOpen = false;
+        a.loadConfirmOpen = false;
+    }
+    if (cancel.pressed || IsKeyPressed(KEY_ESCAPE))
+    {
+        a.exitConfirmOpen = false;
+        a.loadConfirmOpen = false;
+    }
 }
 
 // =============================================================================
@@ -430,7 +578,9 @@ void DrawStatusBar(AppState& a, float scrW, float y)
 {
     DrawRectangle(0, (int)y, (int)scrW, 28, PANEL2);
     DrawLine(0, (int)y, (int)scrW, (int)y, BORDER);
-    DrawText(a.statusTimer > 0.0f ? a.statusMsg.c_str() : "Ready.", 10, (int)(y + 8), 11, DIM);
+    std::string status = a.statusTimer > 0.0f ? a.statusMsg : "Ready.";
+    if (a.dirty) status += "  * unsaved";
+    DrawText(status.c_str(), 10, (int)(y + 8), 11, a.dirty ? ACCENT2 : DIM);
     char info[96];
     snprintf(info, sizeof(info), "Sheet: %dx%d   Frame: %d,%d   Zoom: %.1fx",
              a.doc.frameW, a.doc.frameH, a.pickerCol, a.pickerRow, a.canvasZoom);
@@ -843,6 +993,7 @@ void DrawPropertiesPanel(AppState& a, float x, float y, float w, float h, Vector
     }
     if (removeClip.pressed && !a.doc.clips.empty())
     {
+        a.selectedClip = std::clamp(a.selectedClip, 0, (int)a.doc.clips.size() - 1);
         a.doc.clips.erase(a.doc.clips.begin() + a.selectedClip);
         a.selectedClip = std::max(0, a.selectedClip - 1);
         a.selectedFrameInClip = -1;
@@ -972,6 +1123,7 @@ void DrawTimeline(AppState& a, float x, float y, float w, float h, Vector2 mouse
     // Advance playback
     if (a.previewPlaying && !clip.frames.empty())
     {
+        a.previewFrame = std::clamp(a.previewFrame, 0, (int)clip.frames.size() - 1);
         a.previewTimer += dt;
         float dur = clip.frames[a.previewFrame].duration;
         if (a.previewTimer >= dur)
@@ -1359,11 +1511,13 @@ void DrawPlayerTab(AppState& a, Rectangle view, Vector2 mouse)
         }
 
         // Playback advance
-        if (a.playerPreviewPlaying && !a.doc.clips.empty() && a.selectedClip < (int)a.doc.clips.size())
+        if (a.playerPreviewPlaying && !a.doc.clips.empty() &&
+            a.selectedClip >= 0 && a.selectedClip < (int)a.doc.clips.size())
         {
             auto& cl = a.doc.clips[a.selectedClip];
             if (!cl.frames.empty())
             {
+                a.playerPreviewFrame = std::clamp(a.playerPreviewFrame, 0, (int)cl.frames.size() - 1);
                 a.playerPreviewTimer += GetFrameTime();
                 float dur = cl.frames[a.playerPreviewFrame].duration;
                 if (a.playerPreviewTimer >= dur)
@@ -1378,7 +1532,8 @@ void DrawPlayerTab(AppState& a, Rectangle view, Vector2 mouse)
 
         // Frame blocks
         float tlX = ctrlX + 4, tlW = tw - (tlX - tx) - 8;
-        bool hasClip = !a.doc.clips.empty() && a.selectedClip < (int)a.doc.clips.size();
+        bool hasClip = !a.doc.clips.empty() &&
+                       a.selectedClip >= 0 && a.selectedClip < (int)a.doc.clips.size();
         if (hasClip)
         {
             auto& cl = a.doc.clips[a.selectedClip];
