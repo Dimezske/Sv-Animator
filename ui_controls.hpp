@@ -35,11 +35,14 @@ namespace UI
     // ── Panels ────────────────────────────────────────────────────────────────
     void DrawTopBar         (AppState& a, Vector2 mouse, float scrW);
     void DrawStatusBar      (AppState& a, float scrW, float y);
+    void UpdateSafety       (AppState& a, float dt);
     void DrawSheetPanel     (AppState& a, float x, float y, float w, float h, Vector2 mouse);
     void DrawCanvas         (AppState& a, float x, float y, float w, float h);
     void DrawPropertiesPanel(AppState& a, float x, float y, float w, float h, Vector2 mouse);
     void DrawTimeline       (AppState& a, float x, float y, float w, float h, Vector2 mouse, float dt);
     void DrawPlayerTab      (AppState& a, Rectangle view, Vector2 mouse);
     void DrawSaveModal      (AppState& a, Vector2 mouse);
+    void DrawConfirmModal   (AppState& a, Vector2 mouse);
     void DrawDragOverlay    (AppState& a, Vector2 mouse);
+    void ResetDirtyState    (AppState& a, const char* savedPath = nullptr);
 }

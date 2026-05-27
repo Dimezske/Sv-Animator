@@ -11,7 +11,7 @@ static inline std::string PlayerJsonPath(const std::string& svamPath)
     return (dot != std::string::npos ? svamPath.substr(0, dot) : svamPath) + ".player.json";
 }
 
-inline bool SavePlayerRig(const std::string& svamPath, const AppState& a)
+inline nlohmann::json PlayerRigToJson(const AppState& a)
 {
     using json = nlohmann::json;
     json root;
@@ -63,10 +63,14 @@ inline bool SavePlayerRig(const std::string& svamPath, const AppState& a)
     }
     root["clipMaps"] = clipMapsArr;
 
-    std::ofstream f(PlayerJsonPath(svamPath));
-    if (!f.is_open()) return false;
-    f << root.dump(2);
-    return true;
+    return root;
+}
+
+inline bool SavePlayerRig(const std::string& svamPath, const AppState& a)
+{
+    nlohmann::json root = PlayerRigToJson(a);
+
+    return SvamWriteJsonAtomicWithBackup(PlayerJsonPath(svamPath), root, "[PLAYER]");
 }
 
 inline bool LoadPlayerRig(const std::string& svamPath, AppState& a)

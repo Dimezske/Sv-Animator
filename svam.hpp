@@ -11,6 +11,7 @@
 #include <vector>
 #include <fstream>
 #include <iostream>
+#include <cstdio>
 #include <nlohmann/json.hpp>
 
 // -----------------------------------------------------------------------------
@@ -74,10 +75,7 @@ struct SvamDocument
     std::vector<SvamSoundEvent> soundEvents;
 };
 
-// =============================================================================
-// SAVE
-// =============================================================================
-inline bool SaveSvam(const std::string& path, const SvamDocument& doc)
+inline nlohmann::json SvamToJson(const SvamDocument& doc)
 {
     nlohmann::json j;
 
@@ -126,13 +124,81 @@ inline bool SaveSvam(const std::string& path, const SvamDocument& doc)
         j["soundEvents"].push_back(js);
     }
 
-    std::ofstream file(path);
-    if (!file.is_open())
+    return j;
+}
+
+inline bool SvamCopyFile(const std::string& from, const std::string& to)
+{
+    std::ifstream in(from, std::ios::binary);
+    if (!in.good()) return true;
+
+    std::ofstream out(to, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) return false;
+
+    out << in.rdbuf();
+    return out.good();
+}
+
+inline bool SvamWriteJsonAtomicWithBackup(const std::string& path,
+                                          const nlohmann::json& j,
+                                          const char* label)
+{
+    if (path.empty())
+    {
+        std::cerr << label << " Empty save path\n";
+        return false;
+    }
+
+    const std::string tmp = path + ".tmp";
+    const std::string bak = path + ".bak";
+
+    {
+        std::ofstream file(tmp, std::ios::trunc);
+        if (!file.is_open())
+        {
+            std::cerr << label << " Failed to write temp file: " << tmp << "\n";
+            return false;
+        }
+        file << j.dump(2);
+        if (!file.good())
+        {
+            std::cerr << label << " Failed while writing temp file: " << tmp << "\n";
+            return false;
+        }
+    }
+
+    if (!SvamCopyFile(path, bak))
+    {
+        std::cerr << label << " Failed to create backup: " << bak << "\n";
+        std::remove(tmp.c_str());
+        return false;
+    }
+
+    std::remove(path.c_str());
+    if (std::rename(tmp.c_str(), path.c_str()) != 0)
+    {
+        std::cerr << label << " Failed to replace save file: " << path << "\n";
+        SvamCopyFile(bak, path);
+        std::remove(tmp.c_str());
+        return false;
+    }
+
+    return true;
+}
+
+// =============================================================================
+// SAVE
+// =============================================================================
+inline bool SaveSvam(const std::string& path, const SvamDocument& doc)
+{
+    nlohmann::json j = SvamToJson(doc);
+
+    if (!SvamWriteJsonAtomicWithBackup(path, j, "[SVAM]"))
     {
         std::cerr << "[SVAM] Failed to save: " << path << "\n";
         return false;
     }
-    file << j.dump(2);
+
     std::cout << "[SVAM] Saved: " << path << "\n";
     return true;
 }
